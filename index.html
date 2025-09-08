@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>収入計算（国内/海外）</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <style>
+    :root {
+      --gap: 14px;
+      --radius: 12px;
+    }
+    *{box-sizing:border-box}
+    body{font-family: -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+         margin:0; padding:16px; line-height:1.6; background:#f7f7f8; color:#111}
+    h1{font-size:1.25rem; margin:0 0 8px}
+    .card{background:#fff; border-radius:var(--radius); padding:16px; box-shadow:0 1px 4px rgba(0,0,0,.06); margin-bottom:var(--gap)}
+    .row{display:grid; grid-template-columns:1fr 1fr; gap:var(--gap)}
+    .row-3{display:grid; grid-template-columns:1fr 1fr 1fr; gap:var(--gap)}
+    label{display:block; font-size:.9rem; color:#333; margin-bottom:6px}
+    input,select,button{
+      width:100%; padding:12px; border:1px solid #ddd; border-radius:10px; font-size:16px; background:#fff
+    }
+    input[type="number"]{appearance:textfield}
+    input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{appearance:none; margin:0}
+    .muted{color:#667085; font-size:.85rem}
+    .radio-row{display:flex; gap:10px}
+    .radio{display:flex; align-items:center; gap:6px; background:#fafafa; border:1px solid #eee; padding:8px 10px; border-radius:999px}
+    .btn{cursor:pointer; font-weight:600}
+    .btn:active{transform:translateY(1px)}
+    .btn-primary{background:#111; color:#fff; border-color:#111}
+    .btn-ghost{background:#fff}
+    .result{font-weight:700; font-size:1.15rem}
+    .grid{display:grid; gap:10px}
+    .small{font-size:.85rem}
+    .pill{display:inline-block; padding:2px 8px; border-radius:999px; background:#f0f2f5; font-size:.8rem}
+    .ok{color:#056c3f}
+    .warn{color:#b54708}
+    .right{text-align:right}
+    .hr{height:1px; background:#eee; margin:12px 0}
+    footer{color:#98a2b3; font-size:.8rem; text-align:center; margin-top:10px}
+  </style>
+</head>
+<body>
+  <h1>収入計算（国内 / 海外）</h1>
+
+  <div class="card grid">
+    <div class="radio-row" role="tablist" aria-label="計算モード">
+      <label class="radio">
+        <input type="radio" name="mode" value="domestic" checked />
+        国内（ポイント×0.3×時間 + 1000円/時）
+      </label>
+      <label class="radio">
+        <input type="radio" name="mode" value="overseas" />
+        海外（USD/JPY TTB × ポイント×0.6 × 時間）
+      </label>
+    </div>
+
+    <div class="row">
+      <div>
+        <label>1時間あたりのポイント数</label>
+        <input id="pointsPerHour" type="number" inputmode="decimal" min="0" step="0.1" placeholder="例: 120" />
+      </div>
+      <div>
+        <label>稼働時間（合計）</label>
+        <input id="hours" type="number" inputmode="decimal" min="0" step="0.1" placeholder="例: 40" />
+      </div>
+    </div>
+
+    <div id="fxWrap" class="row">
+      <div>
+        <label>ドル円レート（TTBに近い値。手入力/自動取得可）</label>
+        <input id="usdJpy" type="number" inputmode="decimal" min="0" step="0.01" placeholder="例: 155.20" />
+        <div class="muted small" id="fxHint">※「自動取得」で中値に近い参考レートを入れます（銀行TTBと完全一致ではありません）。</div>
+      </div>
+      <div style="align-self:end">
+        <button id="btnFetch" class="btn btn-ghost">レート自動取得</button>
+      </div>
+    </div>
+
+    <div>
+      <label>今月の目標金額（円）</label>
+      <input id="goal" type="number" inputmode="numeric" min="0" step="1000" placeholder="例: 300000" />
+    </div>
+
+    <div class="row">
+      <button id="btnCalc" class="btn btn-primary">計算する</button>
+      <button id="btnClear" class="btn">入力をクリア</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <div class="muted small">選択パターンの結果</div>
+        <div id="selectedSummary" class="result">—</div>
+      </div>
+      <div class="right">
+        <div class="muted small">時給ベース（概算）</div>
+        <div id="hourly" class="pill">— 円/時</div>
+      </div>
+    </div>
+    <div class="hr"></div>
+    <div class="row-3 small">
+      <div>
+        <div class="muted">国内パターンでの必要稼働時間</div>
+        <div id="needDomestic" class="result">— 時間</div>
+      </div>
+      <div>
+        <div class="muted">海外パターンでの必要稼働時間</div>
+        <div id="needOverseas" class="result">— 時間</div>
+      </div>
+      <div class="right">
+        <div class="muted">目標達成判定</div>
+        <div id="judge" class="pill">—</div>
+      </div>
+    </div>
+  </div>
+
+  <footer>計算式（国内）：ポイント/時×0.3×時間 + 1000円×時間｜（海外）：(USD/JPY)×ポイント/時×0.6×時間</footer>
+
+  <script>
+    // --- ユーティリティ ---
+    const $ = (id) => document.getElementById(id);
+    const getMode = () => [...document.querySelectorAll('input[name="mode"]')]
+                            .find(r => r.checked).value;
+
+    const yen = (v) => isFinite(v) ? Math.round(v).toLocaleString('ja-JP') + ' 円' : '—';
+    const hourFmt = (v) => isFinite(v) ? (Math.ceil(v * 10) / 10).toLocaleString('ja-JP') + ' 時間' : '—';
+
+    // 入力の保存/復元（ローカルのみ）
+    const KEYS = ["pointsPerHour","hours","usdJpy","goal","mode"];
+    const save = () => {
+      const payload = {
+        pointsPerHour: +($("pointsPerHour").value || 0),
+        hours: +($("hours").value || 0),
+        usdJpy: +($("usdJpy").value || 0),
+        goal: +($("goal").value || 0),
+        mode: getMode()
+      };
+      localStorage.setItem("income-calc", JSON.stringify(payload));
+    };
+    const load = () => {
+      const raw = localStorage.getItem("income-calc");
+      if(!raw) return;
+      try{
+        const p = JSON.parse(raw);
+        $("pointsPerHour").value = p.pointsPerHour ?? "";
+        $("hours").value = p.hours ?? "";
+        $("usdJpy").value = p.usdJpy ?? "";
+        $("goal").value = p.goal ?? "";
+        if(p.mode){
+          document.querySelectorAll('input[name="mode"]').forEach(r=>{
+            r.checked = (r.value === p.mode);
+          });
+        }
+        toggleFx();
+      }catch(e){}
+    };
+
+    // モードで為替入力欄の表示を切替
+    function toggleFx(){
+      const overseas = getMode() === "overseas";
+      $("fxWrap").style.display = overseas ? "grid" : "none";
+    }
+    document.querySelectorAll('input[name="mode"]').forEach(r=>{
+      r.addEventListener('change', ()=>{ toggleFx(); save(); });
+    });
+
+    // 参考レート自動取得（中値に近い無料APIを利用）
+    // ※ GitHub Pages でも動作する CORS 可能な公開API例（mid相当）。TTBとは差があります。
+    async function fetchRate(){
+      try{
+        // exchangerate.host (ECBベース中値に近い) を利用
+        const resp = await fetch("https://api.exchangerate.host/latest?base=USD&symbols=JPY",{cache:"no-store"});
+        const data = await resp.json();
+        const rate = data?.rates?.JPY;
+        if(rate){
+          $("usdJpy").value = (+rate).toFixed(3);
+          $("fxHint").textContent = "中値参考レートを反映しました（TTBは各行で異なります）";
+          save();
+        }else{
+          $("fxHint").textContent = "レート取得に失敗しました。手入力してください。";
+        }
+      }catch(e){
+        $("fxHint").textContent = "レート取得に失敗しました。手入力してください。";
+      }
+    }
+    $("btnFetch").addEventListener("click", fetchRate);
+
+    // 計算ロジック
+    function compute(){
+      const mode = getMode();
+      const pph = +($("pointsPerHour").value || 0);
+      const hrs = +($("hours").value || 0);
+      const goal = +($("goal").value || 0);
+      const fx  = +($("usdJpy").value || 0);
+
+      // 時給換算
+      const hourlyDomestic = pph * 0.3 + 1000;               // 円/時
+      const hourlyOverseas = fx > 0 ? fx * pph * 0.6 : NaN;   // 円/時
+
+      // 選択パターンの合計収入
+      let hourly = NaN, total = NaN;
+      if(mode === "domestic"){
+        hourly = hourlyDomestic;
+        total  = hourlyDomestic * hrs;
+      }else{
+        hourly = hourlyOverseas;
+        total  = hourlyOverseas * hrs;
+      }
+
+      // 目標に必要な稼働時間（両パターン）
+      const needHrsDomestic = hourlyDomestic > 0 ? (goal / hourlyDomestic) : NaN;
+      const needHrsOverseas = hourlyOverseas  > 0 ? (goal / hourlyOverseas)  : NaN;
+
+      // 表示
+      $("hourly").textContent = isFinite(hourly) ? `${Math.round(hourly).toLocaleString()} 円/時` : "— 円/時";
+      $("selectedSummary").textContent =
+        isFinite(total) ? `合計収入：${yen(total)}（${hrs||0} 時間）` : "—";
+
+      $("needDomestic").textContent = hourFmt(needHrsDomestic);
+      $("needOverseas").textContent = hourFmt(needHrsOverseas);
+
+      // 判定バッジ
+      let judgeText = "—", judgeClass = "";
+      if(isFinite(total) && goal > 0){
+        if(total >= goal){ judgeText = "目標達成 ✅"; judgeClass = "ok"; }
+        else { judgeText = "未達（不足：" + yen(goal - total) + "）"; judgeClass = "warn"; }
+      }
+      const j = $("judge");
+      j.textContent = judgeText;
+      j.classList.remove("ok","warn");
+      if(judgeClass) j.classList.add(judgeClass);
+
+      save();
+    }
+
+    $("btnCalc").addEventListener("click", compute);
+    $("btnClear").addEventListener("click", ()=>{
+      ["pointsPerHour","hours","usdJpy","goal"].forEach(id=>$(id).value = "");
+      compute();
+    });
+    ["pointsPerHour","hours","usdJpy","goal"].forEach(id=>{
+      $(id).addEventListener("input", ()=>{ /* ライブ更新したい場合はここで compute() */ });
+    });
+
+    // 初期化
+    load();
+    toggleFx();
+    compute();
+  </script>
+</body>
+</html>
